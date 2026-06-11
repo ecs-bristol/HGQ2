@@ -331,7 +331,8 @@ class QLayerBaseMultiInputs(QLayerBase):
 
     def build(self, input_shape):
         super().build(input_shape)
-        if not self.enable_iq or self._iq.built:
+        _iq_is_built = hasattr(self, '_iq') and getattr(self._iq, 'built', False)
+        if not self.enable_iq or _iq_is_built:
             return
         n_input = len(input_shape)
         for _input_shape in input_shape:
