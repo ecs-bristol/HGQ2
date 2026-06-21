@@ -21,10 +21,12 @@ The library is organized in a keras-like structure, with the following modules:
 - `utils`: Utility functions and classes, and some useful sugars
 - `constraints`: Custom constraints for quantization-aware training
 - `regularizers`: Custom regularizers for quantization-aware training
+- `losses`: Trustworthiness-aware calibration losses
+- `metrics`: Trustworthiness and calibration metrics
 
 """
 
-from . import config, layers, quantizer, utils
+from . import config, layers, losses, metrics, quantizer, utils
 from ._version import __version__  # noqa: F401
 
-__all__ = ['config', 'layers', 'quantizer', 'utils']
+__all__ = ['config', 'layers', 'losses', 'metrics', 'quantizer', 'utils']
