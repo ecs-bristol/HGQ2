@@ -4,7 +4,7 @@ from math import prod, sqrt
 import keras
 import numpy as np
 from da4ml.trace import FixedVariableArray
-from da4ml.trace.fixed_variable import FixedVariable
+from da4ml.trace.fixed_variable import FixedVariable, LookupTable
 from da4ml.trace.ops import _quantize
 from keras import ops
 
@@ -149,8 +149,12 @@ class ReplayDenseTable(ReplayOperationBase):
             arr[:] = _quantize(arr, _k, _i, _f, overflow_mode, round_mode)
 
         ret_vars: list[FixedVariable] = [None] * len(tables)  # type: ignore
+        _vars = out.ravel()._vars
+        layer_name = getattr(op, 'name', 'qdenset')
         for i in range(len(tables)):
-            ret_vars[i] = out.ravel()[i].lookup(tables[i])
+            input_position = np.unravel_index(i, out_shape)[:-1]
+            pack_key = f'{layer_name}:{",".join(map(str, input_position))}'
+            ret_vars[i] = _vars[i].lookup(LookupTable(tables[i], pack_key=pack_key))
         out = FixedVariableArray(np.array(ret_vars).reshape(out_shape), solver_options=out.solver_options)
         out = np.sum(out, axis=-2)  # type: ignore
         return out
@@ -163,12 +167,12 @@ class ReplayConvTable(ReplayDenseTable):
         op: QConvTBase = self.op
 
         if op.rank == 1:
-            inputs = inputs[:, None]  # type: ignore
+            inputs = inputs[:, None]
 
         inputs = symbolic_extract_patches(inputs, **op.im2col_params)
 
         if op.rank == 1:
-            inputs = inputs[:, 0]  # type: ignore
+            inputs = inputs[:, 0]
 
         return super().call(inputs)
 

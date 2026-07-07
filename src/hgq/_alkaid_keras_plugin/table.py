@@ -11,6 +11,7 @@ import keras
 import numpy as np
 from alkaid.converter.builtin.keras.layers._base import ReplayOperationBase, to_np_arr
 from alkaid.trace import FVariable, FVArray
+from alkaid.trace.fixed_variable import LookupTable
 from alkaid.trace.ops import _quantize, extract_patches
 from keras import ops
 
@@ -158,8 +159,14 @@ class _QDenseTable(QLayerMixin, ReplayOperationBase):
         # Alkaid's ``FVArray`` IS an ``ndarray`` of ``FVariable`` (object dtype),
         # so plain indexing gives the variable without da4ml's ``._vars`` accessor.
         flat = out.ravel()
+        layer_name = getattr(op, 'name', 'qdenset')
         for i in range(len(tables)):
-            ret_vars[i] = flat[i].lookup(tables[i])
+            input_position = np.unravel_index(i, out_shape)[:-1]
+            pack_key = f'{layer_name}:{",".join(map(str, input_position))}'
+            arr = tables[i]
+            if flat[i]._factor < 0:
+                arr = arr[::-1]
+            ret_vars[i] = flat[i].lookup(LookupTable(arr, pack_key=pack_key))
         out = FVArray(np.array(ret_vars).reshape(out_shape), out.solver_options, hwconf=out.hwconf)
         out = np.sum(out, axis=-2)  # type: ignore
         return out
