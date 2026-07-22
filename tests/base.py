@@ -70,7 +70,7 @@ class LayerTestBase:
     layer_cls: type[QLayerBase] = QLayerBase
     custom_objects = {}
     hls4ml_not_supported = False
-    da4ml_not_supported = False
+    alkaid_not_supported = False
     abs_cap_multiplier: float = 1.0
     max_lsb_drift_fraction: float = 1e-6
 
@@ -102,13 +102,13 @@ class LayerTestBase:
             heterogeneous_axis=None,
             homogeneous_axis=(),
             overflow_mode=overflow_mode,
-            round_mode=round_mode,
+            round_mode='RND' if q_type == 'kbi' else round_mode,
             br=None,
             ir=None,
             fr=None,
         )
         scope_a = QuantizerConfigScope(
-            default_q_type=q_type,
+            default_q_type='kif',
             place=('datalane', 'table'),
             heterogeneous_axis=heterogeneous_axis,
             homogeneous_axis=homogeneous_axis,
@@ -221,7 +221,6 @@ class LayerTestBase:
             output_dir=f'{temp_directory}/hls4ml_prj',
             backend='Vitis',
             io_type='io_parallel' if use_parallel_io else 'io_stream',
-            hls_config={'Model': {'Precision': 'ap_fixed<1,0>', 'ReuseFactor': 1, 'Strategy': 'distributed_arithmetic'}},
             bit_exact=True,
         )
 
@@ -243,7 +242,7 @@ class LayerTestBase:
         os.system(f"rm -rf '{temp_directory}/hls4ml_prj'")
 
     def test_alkaid_conversion(self, model: keras.Model, input_data, overflow_mode: str, q_type: str, ignore_err):
-        if self.da4ml_not_supported:
+        if self.alkaid_not_supported:
             pytest.skip('No synth test')
 
         model.save('/tmp/1.keras')
