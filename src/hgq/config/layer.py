@@ -2,6 +2,8 @@ from typing import TypedDict, overload
 
 from keras.initializers import Initializer
 
+from .bram import BRAMConfig
+
 
 class GlobalConfig(TypedDict):
     beta0: float
@@ -9,6 +11,7 @@ class GlobalConfig(TypedDict):
     enable_oq: bool
     enable_iq: bool
     enable_sq: bool
+    bram_conf: BRAMConfig | dict | bool | None
 
 
 global_config = GlobalConfig(
@@ -17,12 +20,19 @@ global_config = GlobalConfig(
     enable_oq=False,
     enable_iq=True,
     enable_sq=True,
+    bram_conf=None,
 )
 
 
 class LayerConfigScope:
     @overload
-    def __init__(self, *, beta0: float | None | Initializer = None, enable_ebops: bool | None = None): ...
+    def __init__(
+        self,
+        *,
+        beta0: float | None | Initializer = None,
+        enable_ebops: bool | None = None,
+        bram_conf: BRAMConfig | dict | bool | None = None,
+    ): ...
 
     @overload
     def __init__(self, **kwargs): ...

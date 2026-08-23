@@ -7,6 +7,8 @@ from keras import ops
 from keras.layers import Layer
 from keras.src.layers.core.einsum_dense import _analyze_einsum_string, _analyze_quantization_info
 
+from ...config.bram import BRAMConfig, normalize_bram_config
+from ...config.layer import global_config
 from ...quantizer import Quantizer, QuantizerConfig
 from ..core import QLayerBaseSingleInput
 from ..core.einsum_dense import _einsum_free0_size
@@ -36,6 +38,7 @@ class QDenseT(QLayerBaseSingleInput):
         bn_momentum: float = 0.99,
         bn_epsilon: float = 0.001,
         table_idxs: int | tuple[int, int] = (6, 5),
+        bram_conf: BRAMConfig | dict | bool | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -47,6 +50,11 @@ class QDenseT(QLayerBaseSingleInput):
         self.parallelization_factor = parallelization_factor
         self.enable_bn = batch_norm
         self.table_idxs = (table_idxs, table_idxs) if isinstance(table_idxs, int) else table_idxs
+        self.bram_conf = normalize_bram_config(global_config['bram_conf'] if bram_conf is None else bram_conf)
+        self._lut_ebops = None
+        self._bram_ebops = None
+        self._bram_blocks = None
+        self._bram_bits = None
         self.bn_args = {
             'center': bn_center,
             'scale': bn_scale,
@@ -114,6 +122,17 @@ class QDenseT(QLayerBaseSingleInput):
             )
             self.bn_module.build(input_shape + (self.n_out,))
 
+        if self.enable_bram:
+            self._lut_ebops = self.add_weight(name='lut_ebops', shape=(), initializer='zeros', trainable=False)
+            self._bram_ebops = self.add_weight(name='bram_ebops', shape=(), initializer='zeros', trainable=False)
+            self._bram_blocks = self.add_weight(name='bram_blocks', shape=(), initializer='zeros', trainable=False)
+            self._bram_bits = self.add_weight(name='bram_bits', shape=(), initializer='zeros', trainable=False)
+        else:
+            self._lut_ebops = None
+            self._bram_ebops = None
+            self._bram_blocks = None
+            self._bram_bits = None
+
         super().build(input_shape)
 
     def call(self, x, training=None):
@@ -137,10 +156,92 @@ class QDenseT(QLayerBaseSingleInput):
         B, b = self.table_idxs
 
         small_lut_count = ops.where(bits_in >= b, 2 ** (bits_in - b), bits_in / b)  # type: ignore
+        lut_table_cost = small_lut_count * bits_out * 2 ** (b - B) + bits_out  # type: ignore
+        scale = self.parallelization_factor / self.n_parallel
 
-        large_lut_count = ops.dot(ops.ravel(small_lut_count), ops.ravel(bits_out)) * 2 ** (b - B)  # type: ignore
+        if not self.enable_bram:
+            return ops.sum(lut_table_cost) * scale
 
-        return (large_lut_count + ops.sum(bits_out)) * self.parallelization_factor / self.n_parallel
+        lut_ebops, bram_ebops, bram_blocks, bram_bits = self._compute_bram_aware_cost(
+            lut_table_cost, bits_in, bits_out
+        )
+
+        lut_ebops = lut_ebops * scale
+        bram_ebops = bram_ebops * scale
+        bram_blocks = bram_blocks * scale
+        bram_bits = bram_bits * scale
+
+        assert self._lut_ebops is not None
+        assert self._bram_ebops is not None
+        assert self._bram_blocks is not None
+        assert self._bram_bits is not None
+
+        self._lut_ebops.assign(ops.cast(lut_ebops, self._lut_ebops.dtype))
+        self._bram_ebops.assign(ops.cast(bram_ebops, self._bram_ebops.dtype))
+        self._bram_blocks.assign(ops.cast(bram_blocks, self._bram_blocks.dtype))
+        self._bram_bits.assign(ops.cast(bram_bits, self._bram_bits.dtype))
+
+        assert self.bram_conf is not None
+        return self.bram_conf['lut_weight'] * lut_ebops + self.bram_conf['bram_weight'] * bram_ebops
+
+    def _compute_bram_aware_cost(self, lut_table_cost, bits_in, bits_out):
+        assert self.bram_conf is not None
+        config = self.bram_conf
+
+        table_bits = (2.0**bits_in) * bits_out  # type: ignore
+        has_table = ops.cast(table_bits > 0, table_bits.dtype)
+        capacity_blocks = table_bits / config['block_bits']
+        port_blocks = has_table / config['read_ports']
+        bram_blocks_per_table = ops.maximum(capacity_blocks, port_blocks)
+        bram_table_cost = bram_blocks_per_table * config['bram_lut_equivalent']
+
+        match config['placement']:
+            case 'all':
+                bram_mask = has_table
+            case 'threshold':
+                bram_mask = (
+                    ops.sigmoid((table_bits - config['min_table_bits']) / config['transition_bits']) * has_table
+                )
+            case 'cost':
+                bram_mask = (
+                    ops.sigmoid((lut_table_cost - bram_table_cost) / config['transition_cost']) * has_table
+                )
+            case _:
+                raise ValueError(f"Invalid BRAM placement mode {config['placement']!r}.")
+
+        lut_ebops = ops.sum((1.0 - bram_mask) * lut_table_cost)  # type: ignore
+        bram_blocks = ops.sum(bram_mask * bram_blocks_per_table)  # type: ignore
+        bram_bits = ops.sum(bram_mask * table_bits)  # type: ignore
+        bram_ebops = bram_blocks * config['bram_lut_equivalent']  # type: ignore
+        return lut_ebops, bram_ebops, bram_blocks, bram_bits
+
+    @property
+    def enable_bram(self):
+        return self.bram_conf is not None
+
+    @property
+    def lut_ebops(self):
+        if self._lut_ebops is None:
+            return self.ebops
+        return ops.cast(self._lut_ebops, ops.dtype(self._lut_ebops))
+
+    @property
+    def bram_ebops(self):
+        if self._bram_ebops is None:
+            return ops.cast(0, 'float32')
+        return ops.cast(self._bram_ebops, ops.dtype(self._bram_ebops))
+
+    @property
+    def bram_blocks(self):
+        if self._bram_blocks is None:
+            return ops.cast(0, 'float32')
+        return ops.cast(self._bram_blocks, ops.dtype(self._bram_blocks))
+
+    @property
+    def bram_bits(self):
+        if self._bram_bits is None:
+            return ops.cast(0, 'float32')
+        return ops.cast(self._bram_bits, ops.dtype(self._bram_bits))
 
     @property
     def toq(self):
@@ -162,6 +263,7 @@ class QDenseT(QLayerBaseSingleInput):
             'bn_momentum': self.bn_args['momentum'],
             'bn_epsilon': self.bn_args['epsilon'],
             'table_idxs': self.table_idxs,
+            'bram_conf': self.bram_conf,
             **super().get_config(),
         }
         return config

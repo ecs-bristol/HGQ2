@@ -8,6 +8,7 @@ from keras.layers import Layer
 from keras.saving import register_keras_serializable
 from keras.src.ops.operation_utils import compute_conv_output_shape
 
+from ...config.bram import BRAMConfig
 from ...quantizer import QuantizerConfig
 from .dense import QDenseT
 
@@ -39,6 +40,7 @@ class QConvTBase(QDenseT):
         activity_regularizer=None,
         toq_conf: QuantizerConfig | None = None,
         parallelization_factor: int = -1,
+        bram_conf: BRAMConfig | dict | bool | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -49,6 +51,7 @@ class QConvTBase(QDenseT):
             subnn_activation=subnn_activation,
             toq_conf=toq_conf,
             parallelization_factor=parallelization_factor,
+            bram_conf=bram_conf,
             use_bias=use_bias,
             **kwargs,
         )
@@ -169,6 +172,7 @@ class QConvT1D(QConvTBase):
         activity_regularizer=None,
         toq_conf: QuantizerConfig | None = None,
         parallelization_factor: int = -1,
+        bram_conf: BRAMConfig | dict | bool | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -188,6 +192,7 @@ class QConvT1D(QConvTBase):
             activity_regularizer=activity_regularizer,
             toq_conf=toq_conf,
             parallelization_factor=parallelization_factor,
+            bram_conf=bram_conf,
             **kwargs,
         )
 
@@ -211,6 +216,7 @@ class QConvT2D(QConvTBase):
         activity_regularizer=None,
         toq_conf: QuantizerConfig | None = None,
         parallelization_factor: int = -1,
+        bram_conf: BRAMConfig | dict | bool | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -230,5 +236,6 @@ class QConvT2D(QConvTBase):
             activity_regularizer=activity_regularizer,
             toq_conf=toq_conf,
             parallelization_factor=parallelization_factor,
+            bram_conf=bram_conf,
             **kwargs,
         )

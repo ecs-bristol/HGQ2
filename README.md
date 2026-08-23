@@ -74,6 +74,38 @@ A minimal example is shown below:
       ])
 ```
 
+## BRAM-aware table training
+
+`QDenseT`, `QConvT1D`, and `QConvT2D` can include an FPGA block-RAM cost in the differentiable resource objective:
+
+```python
+from hgq.config import LayerConfigScope
+from hgq.layers import QDenseT
+from hgq.utils.sugar import FreeBRAMs
+
+with LayerConfigScope(
+    enable_ebops=True,
+    bram_conf={
+        'placement': 'cost',
+        'block_bits': 36 * 1024,
+        'read_ports': 2,
+        'lut_weight': 1.0,
+        'bram_weight': 1.0,
+    },
+):
+    model = keras.Sequential(
+        [
+            keras.Input((96,)),
+            QDenseT(64),
+            QDenseT(5),
+        ]
+    )
+
+model.fit(x_train, y_train, callbacks=[FreeBRAMs()])
+```
+
+The placement policy can be `cost` (soft LUT-versus-BRAM cost comparison), `threshold` (soft table-size threshold), or `all`. `FreeBRAMs` adds `lut_ebops`, `bram_ebops`, `bram_blocks`, and `bram_bits` to the epoch logs. These values are differentiable training estimates; the hardware export flow must implement the corresponding table placement.
+
 ## Citation
 
 If you use HGQ2 in your research, please consider citing the following paper:
