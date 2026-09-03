@@ -160,13 +160,15 @@ class _QDenseTable(QLayerMixin, ReplayOperationBase):
         # so plain indexing gives the variable without da4ml's ``._vars`` accessor.
         flat = out.ravel()
         layer_name = getattr(op, 'name', 'qdenset')
+        placement = op.bram_placement() if hasattr(op, 'bram_placement') else None
         for i in range(len(tables)):
             input_position = np.unravel_index(i, out_shape)[:-1]
             pack_key = f'{layer_name}:{",".join(map(str, input_position))}'
             arr = tables[i]
             if flat[i]._factor < 0:
                 arr = arr[::-1]
-            ret_vars[i] = flat[i].lookup(LookupTable(arr, pack_key=pack_key))
+            bram = None if placement is None or placement[i] is None else bool(placement[i])
+            ret_vars[i] = flat[i].lookup(LookupTable(arr, pack_key=pack_key, bram=bram))
         out = FVArray(np.array(ret_vars).reshape(out_shape), out.solver_options, hwconf=out.hwconf)
         out = np.sum(out, axis=-2)  # type: ignore
         return out
